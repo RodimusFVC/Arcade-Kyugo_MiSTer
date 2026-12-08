@@ -28,10 +28,10 @@ module kyugo_board
 	input  chip_pool_pkg::z80r_o_t z80_0_o,
 	output chip_pool_pkg::z80r_i_t z80_1_i,
 	input  chip_pool_pkg::z80r_o_t z80_1_o,
-	output chip_pool_pkg::ay_i_t   ay_0_i,
-	input  chip_pool_pkg::ay_o_t   ay_0_o,
-	output chip_pool_pkg::ay_i_t   ay_1_i,
-	input  chip_pool_pkg::ay_o_t   ay_1_o,
+	output chip_pool_pkg::ay8910_i_t ay_0_i,
+	input  chip_pool_pkg::ay8910_o_t ay_0_o,
+	output chip_pool_pkg::ay8910_i_t ay_1_i,
+	input  chip_pool_pkg::ay8910_o_t ay_1_o,
 
 	output [14:0] rom0_a,  input [7:0] rom0_d,
 	output [14:0] rom1_a,  input [7:0] rom1_d,
@@ -356,19 +356,28 @@ always_ff @(posedge clk_49m) begin
 	end
 end
 
+// AY 1: DSW1 / DSW2 on ports A / B
 wire [7:0] ay1_dout;
-wire [9:0] ay1_sound;
-assign ay_0_i.ce = cen_ay; assign ay_0_i.bdir = cs2_ay1_addr | cs2_ay1_data; assign ay_0_i.bc1 = cs2_ay1_addr | cs2_ay1_rd;
-assign ay_0_i.din = cpu2_Dout; assign ay_0_i.ioa_in = dip_sw[7:0]; assign ay_0_i.iob_in = dip_sw[15:8];
-assign ay1_dout = ay_0_o.dout; assign ay1_sound = ay_0_o.sound;
+assign ay_0_i.rst = ~reset; assign ay_0_i.ce = cen_ay; assign ay_0_i.sel = 1'b1; assign ay_0_i.bc2 = 1'b1;
+assign ay_0_i.bdir = cs2_ay1_addr | cs2_ay1_data; assign ay_0_i.bc1 = cs2_ay1_addr | cs2_ay1_rd;
+assign ay_0_i.din = cpu2_Dout; assign ay_0_i.ioa_in = dip_sw[7:0]; assign ay_0_i.iob_in = dip_sw[15:8]; assign ay_0_i.ym = 1'b0;
+assign ay1_dout = ay_0_o.dout;
 
+// AY 2
 wire [7:0] ay2_dout;
-wire [9:0] ay2_sound;
-assign ay_1_i.ce = cen_ay; assign ay_1_i.bdir = cs2_ay2_addr | cs2_ay2_data; assign ay_1_i.bc1 = cs2_ay2_addr;
-assign ay_1_i.din = cpu2_Dout; assign ay_1_i.ioa_in = 8'hFF; assign ay_1_i.iob_in = 8'hFF;
-assign ay2_dout = ay_1_o.dout; assign ay2_sound = ay_1_o.sound;
+assign ay_1_i.rst = ~reset; assign ay_1_i.ce = cen_ay; assign ay_1_i.sel = 1'b1; assign ay_1_i.bc2 = 1'b1;
+assign ay_1_i.bdir = cs2_ay2_addr | cs2_ay2_data; assign ay_1_i.bc1 = cs2_ay2_addr;
+assign ay_1_i.din = cpu2_Dout; assign ay_1_i.ioa_in = 8'hFF; assign ay_1_i.iob_in = 8'hFF; assign ay_1_i.ym = 1'b0;
+assign ay2_dout = ay_1_o.dout;
 
-assign sound = $signed({1'b0, ay1_sound, 4'd0}) + $signed({1'b0, ay2_sound, 4'd0});
+// Mix: both AYs summed (mix 32768 = full scale). The legacy output curve idles at -12288 per AY: a DC blocker (reset value =
+// the idle level, so no thump) removes it. Both AYs feed the mono bus at 0.30 each.
+wire signed [18:0] ay_snd = $signed(ay_0_o.mix) + $signed(ay_1_o.mix);
+reg  signed [33:0] ay_dc  = -34'sd805306368;                       // -24576 << 15
+wire signed [18:0] ay_x   = ay_snd - ay_dc[33:15];
+always @(posedge clk_49m) if (!reset) ay_dc <= -34'sd805306368; else if (ay_0_o.sample) ay_dc <= ay_dc + 34'(ay_x);
+wire signed [28:0] ay_g   = ay_x * 10'sd307;                       // x 0.30
+assign sound = 16'(ay_g >>> 10);
 
 wire [7:0] cpu2_Din = (~cpu2_IORQ_n) ? (cs2_ay1_rd ? ay1_dout : 8'hFF) :
                       cs2_rom    ? sub_rom_D         :

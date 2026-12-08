@@ -64,24 +64,23 @@ always_ff @(posedge clk_49m) begin
         variant_sel <= ioctl_data[2:0];
 end
 
-selector DLSEL
-(
-	.ioctl_addr(ioctl_addr),
-	.main_rom_cs(main_rom_cs_i),
-	.sub_rom_cs(sub_rom_cs_i),
-	.fg_rom_cs(fg_rom_cs_i),
-	.bg0_rom_cs(bg0_rom_cs_i),
-	.bg1_rom_cs(bg1_rom_cs_i),
-	.bg2_rom_cs(bg2_rom_cs_i),
-	.spr0_rom_cs(spr0_rom_cs_i),
-	.spr1_rom_cs(spr1_rom_cs_i),
-	.spr2_rom_cs(spr2_rom_cs_i),
-	.prom_r_cs(prom_r_cs_i),
-	.prom_g_cs(prom_g_cs_i),
-	.prom_b_cs(prom_b_cs_i),
-	.prom_lut_cs(prom_lut_cs_i),
-	.prom_tim_cs(prom_tim_cs_i)
-);
+// ioctl index 0 download windows (chip selects): main 00000-07FFF, sub 08000-0FFFF (32K window; Gyrodine's 8K sub +
+// zero pad fits without wrap), fg 10000-10FFF, bg0 / 1 / 2 11000 / 15000 / 19000 (16K), sprites 0 / 1 / 2 1D000 / 25000 /
+// 2D000 (32K), PROMs R / G / B 35000 / 35100 / 35200, colour LUT 35300, timing 35320
+assign main_rom_cs_i = (ioctl_addr <  25'h08000);
+assign sub_rom_cs_i  = (ioctl_addr >= 25'h08000 && ioctl_addr < 25'h10000);
+assign fg_rom_cs_i   = (ioctl_addr >= 25'h10000 && ioctl_addr < 25'h11000);
+assign bg0_rom_cs_i  = (ioctl_addr >= 25'h11000 && ioctl_addr < 25'h15000);
+assign bg1_rom_cs_i  = (ioctl_addr >= 25'h15000 && ioctl_addr < 25'h19000);
+assign bg2_rom_cs_i  = (ioctl_addr >= 25'h19000 && ioctl_addr < 25'h1D000);
+assign spr0_rom_cs_i = (ioctl_addr >= 25'h1D000 && ioctl_addr < 25'h25000);
+assign spr1_rom_cs_i = (ioctl_addr >= 25'h25000 && ioctl_addr < 25'h2D000);
+assign spr2_rom_cs_i = (ioctl_addr >= 25'h2D000 && ioctl_addr < 25'h35000);
+assign prom_r_cs_i   = (ioctl_addr >= 25'h35000 && ioctl_addr < 25'h35100);
+assign prom_g_cs_i   = (ioctl_addr >= 25'h35100 && ioctl_addr < 25'h35200);
+assign prom_b_cs_i   = (ioctl_addr >= 25'h35200 && ioctl_addr < 25'h35300);
+assign prom_lut_cs_i = (ioctl_addr >= 25'h35300 && ioctl_addr < 25'h35320);
+assign prom_tim_cs_i = (ioctl_addr >= 25'h35320 && ioctl_addr < 25'h35340);
 
 /////////////////////////////  Shared CPU / sound chip pool  /////////////////////////////
 
@@ -123,29 +122,18 @@ assign z80_1_o.a    = z80_1_a;    assign z80_1_o.dout   = z80_1_do;
 assign z80_1_o.m1_n = z80_1_m1_n; assign z80_1_o.mreq_n = z80_1_mreq_n; assign z80_1_o.iorq_n = z80_1_iorq_n;
 assign z80_1_o.rd_n = z80_1_rd_n; assign z80_1_o.wr_n   = z80_1_wr_n;   assign z80_1_o.rfsh_n = z80_1_rfsh_n;
 
-// ay_0: AY 1, DSW1 / DSW2 on ports A / B (kyugo board, every variant)
-chip_pool_pkg::ay_i_t ay_0_i;
-chip_pool_pkg::ay_o_t ay_0_o;
+// ay_0: AY 1, DSW1 / DSW2 on ports A / B (kyugo board, every variant; ay8910sv, default tables = legacy output, 1K loads;
+// both port read callbacks = the DIP switches)
+chip_pool_pkg::ay8910_i_t ay_0_i;
+chip_pool_pkg::ay8910_o_t ay_0_o;
 
-jt49_bus ay_0
-(
-	.rst_n(reset), .clk(clk_49m), .clk_en(ay_0_i.ce), .bdir(ay_0_i.bdir), .bc1(ay_0_i.bc1),
-	.din(ay_0_i.din), .dout(ay_0_o.dout), .sel(1'b1),
-	.sound(ay_0_o.sound), .sample(), .A(ay_0_o.a), .B(ay_0_o.b), .C(ay_0_o.c),
-	.IOA_in(ay_0_i.ioa_in), .IOB_in(ay_0_i.iob_in), .IOA_out(), .IOB_out(ay_0_o.iob_out)
-);
+ay8910sv_fleet #(.PORTA_PINS(1'b1), .PORTB_PINS(1'b1)) ay_0 (.clk(clk_49m), .i(ay_0_i), .o(ay_0_o));
 
-// ay_1: AY 2 (kyugo board, every variant)
-chip_pool_pkg::ay_i_t ay_1_i;
-chip_pool_pkg::ay_o_t ay_1_o;
+// ay_1: AY 2 (kyugo board, every variant; ay8910sv, default tables, ports unused)
+chip_pool_pkg::ay8910_i_t ay_1_i;
+chip_pool_pkg::ay8910_o_t ay_1_o;
 
-jt49_bus ay_1
-(
-	.rst_n(reset), .clk(clk_49m), .clk_en(ay_1_i.ce), .bdir(ay_1_i.bdir), .bc1(ay_1_i.bc1),
-	.din(ay_1_i.din), .dout(ay_1_o.dout), .sel(1'b1),
-	.sound(ay_1_o.sound), .sample(), .A(ay_1_o.a), .B(ay_1_o.b), .C(ay_1_o.c),
-	.IOA_in(ay_1_i.ioa_in), .IOB_in(ay_1_i.iob_in), .IOA_out(), .IOB_out(ay_1_o.iob_out)
-);
+ay8910sv_fleet ay_1 (.clk(clk_49m), .i(ay_1_i), .o(ay_1_o));
 
 /////////////////////////////  Shared ROM blocks  /////////////////////////////
 //   rom 0   32K  main program        0x00000      rom 7   32K  sprite plane 1   0x25000
@@ -162,32 +150,40 @@ wire  [7:0] rom9_a, rom10_a, rom11_a;
 wire  [4:0] rom12_a;
 wire  [7:0] rom0_d, rom1_d, rom2_d, rom3_d, rom4_d, rom5_d, rom6_d, rom7_d, rom8_d, rom9_d, rom10_d, rom11_d, rom12_d;
 
-eprom_32k rom_0 (.CLK(clk_49m), .ADDR(rom0_a), .CLK_DL(clk_49m),
-	.ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(main_rom_cs_i), .WR(ioctl_wr_cpu), .DATA(rom0_d));
-eprom_32k rom_1 (.CLK(clk_49m), .ADDR(rom1_a), .CLK_DL(clk_49m),
-	.ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(sub_rom_cs_i), .WR(ioctl_wr_cpu), .DATA(rom1_d));
-eprom_4k rom_2 (.CLK(clk_49m), .ADDR(rom2_a), .CLK_DL(clk_49m),
-	.ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(fg_rom_cs_i), .WR(ioctl_wr_cpu), .DATA(rom2_d));
-eprom_16k rom_3 (.CLK(clk_49m), .ADDR(rom3_a), .CLK_DL(clk_49m),
-	.ADDR_DL(ioctl_addr - 25'h11000), .DATA_IN(ioctl_data), .CS_DL(bg0_rom_cs_i), .WR(ioctl_wr_cpu), .DATA(rom3_d));
-eprom_16k rom_4 (.CLK(clk_49m), .ADDR(rom4_a), .CLK_DL(clk_49m),
-	.ADDR_DL(ioctl_addr - 25'h15000), .DATA_IN(ioctl_data), .CS_DL(bg1_rom_cs_i), .WR(ioctl_wr_cpu), .DATA(rom4_d));
-eprom_16k rom_5 (.CLK(clk_49m), .ADDR(rom5_a), .CLK_DL(clk_49m),
-	.ADDR_DL(ioctl_addr - 25'h19000), .DATA_IN(ioctl_data), .CS_DL(bg2_rom_cs_i), .WR(ioctl_wr_cpu), .DATA(rom5_d));
-eprom_32k rom_6 (.CLK(clk_49m), .ADDR(rom6_a), .CLK_DL(clk_49m),
-	.ADDR_DL(ioctl_addr - 25'h1D000), .DATA_IN(ioctl_data), .CS_DL(spr0_rom_cs_i), .WR(ioctl_wr_cpu), .DATA(rom6_d));
-eprom_32k rom_7 (.CLK(clk_49m), .ADDR(rom7_a), .CLK_DL(clk_49m),
-	.ADDR_DL(ioctl_addr - 25'h25000), .DATA_IN(ioctl_data), .CS_DL(spr1_rom_cs_i), .WR(ioctl_wr_cpu), .DATA(rom7_d));
-eprom_32k rom_8 (.CLK(clk_49m), .ADDR(rom8_a), .CLK_DL(clk_49m),
-	.ADDR_DL(ioctl_addr - 25'h2D000), .DATA_IN(ioctl_data), .CS_DL(spr2_rom_cs_i), .WR(ioctl_wr_cpu), .DATA(rom8_d));
-eprom_256b rom_9 (.CLK(clk_49m), .ADDR(rom9_a), .CLK_DL(clk_49m),
-	.ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(prom_r_cs_i), .WR(ioctl_wr_cpu), .DATA(rom9_d));
-eprom_256b rom_10 (.CLK(clk_49m), .ADDR(rom10_a), .CLK_DL(clk_49m),
-	.ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(prom_g_cs_i), .WR(ioctl_wr_cpu), .DATA(rom10_d));
-eprom_256b rom_11 (.CLK(clk_49m), .ADDR(rom11_a), .CLK_DL(clk_49m),
-	.ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(prom_b_cs_i), .WR(ioctl_wr_cpu), .DATA(rom11_d));
-eprom_32b rom_12 (.CLK(clk_49m), .ADDR(rom12_a), .CLK_DL(clk_49m),
-	.ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(prom_lut_cs_i), .WR(ioctl_wr_cpu), .DATA(rom12_d));
+// download offsets of the windows that do not start on their ROM's size boundary
+wire [24:0] rom_3_dl_a = ioctl_addr - 25'h11000;
+wire [24:0] rom_4_dl_a = ioctl_addr - 25'h15000;
+wire [24:0] rom_5_dl_a = ioctl_addr - 25'h19000;
+wire [24:0] rom_6_dl_a = ioctl_addr - 25'h1D000;
+wire [24:0] rom_7_dl_a = ioctl_addr - 25'h25000;
+wire [24:0] rom_8_dl_a = ioctl_addr - 25'h2D000;
+
+dpram_dc #(.widthad_a(15)) rom_0 (.clock_a(clk_49m), .address_a(rom0_a), .q_a(rom0_d),
+	.clock_b(clk_49m), .address_b(ioctl_addr[14:0]), .data_b(ioctl_data), .wren_b(ioctl_wr_cpu & main_rom_cs_i));
+dpram_dc #(.widthad_a(15)) rom_1 (.clock_a(clk_49m), .address_a(rom1_a), .q_a(rom1_d),
+	.clock_b(clk_49m), .address_b(ioctl_addr[14:0]), .data_b(ioctl_data), .wren_b(ioctl_wr_cpu & sub_rom_cs_i));
+dpram_dc #(.widthad_a(12)) rom_2 (.clock_a(clk_49m), .address_a(rom2_a), .q_a(rom2_d),
+	.clock_b(clk_49m), .address_b(ioctl_addr[11:0]), .data_b(ioctl_data), .wren_b(ioctl_wr_cpu & fg_rom_cs_i));
+dpram_dc #(.widthad_a(14)) rom_3 (.clock_a(clk_49m), .address_a(rom3_a), .q_a(rom3_d),
+	.clock_b(clk_49m), .address_b(rom_3_dl_a[13:0]), .data_b(ioctl_data), .wren_b(ioctl_wr_cpu & bg0_rom_cs_i));
+dpram_dc #(.widthad_a(14)) rom_4 (.clock_a(clk_49m), .address_a(rom4_a), .q_a(rom4_d),
+	.clock_b(clk_49m), .address_b(rom_4_dl_a[13:0]), .data_b(ioctl_data), .wren_b(ioctl_wr_cpu & bg1_rom_cs_i));
+dpram_dc #(.widthad_a(14)) rom_5 (.clock_a(clk_49m), .address_a(rom5_a), .q_a(rom5_d),
+	.clock_b(clk_49m), .address_b(rom_5_dl_a[13:0]), .data_b(ioctl_data), .wren_b(ioctl_wr_cpu & bg2_rom_cs_i));
+dpram_dc #(.widthad_a(15)) rom_6 (.clock_a(clk_49m), .address_a(rom6_a), .q_a(rom6_d),
+	.clock_b(clk_49m), .address_b(rom_6_dl_a[14:0]), .data_b(ioctl_data), .wren_b(ioctl_wr_cpu & spr0_rom_cs_i));
+dpram_dc #(.widthad_a(15)) rom_7 (.clock_a(clk_49m), .address_a(rom7_a), .q_a(rom7_d),
+	.clock_b(clk_49m), .address_b(rom_7_dl_a[14:0]), .data_b(ioctl_data), .wren_b(ioctl_wr_cpu & spr1_rom_cs_i));
+dpram_dc #(.widthad_a(15)) rom_8 (.clock_a(clk_49m), .address_a(rom8_a), .q_a(rom8_d),
+	.clock_b(clk_49m), .address_b(rom_8_dl_a[14:0]), .data_b(ioctl_data), .wren_b(ioctl_wr_cpu & spr2_rom_cs_i));
+dpram_dc #(.widthad_a(8)) rom_9 (.clock_a(clk_49m), .address_a(rom9_a), .q_a(rom9_d),
+	.clock_b(clk_49m), .address_b(ioctl_addr[7:0]), .data_b(ioctl_data), .wren_b(ioctl_wr_cpu & prom_r_cs_i));
+dpram_dc #(.widthad_a(8)) rom_10 (.clock_a(clk_49m), .address_a(rom10_a), .q_a(rom10_d),
+	.clock_b(clk_49m), .address_b(ioctl_addr[7:0]), .data_b(ioctl_data), .wren_b(ioctl_wr_cpu & prom_g_cs_i));
+dpram_dc #(.widthad_a(8)) rom_11 (.clock_a(clk_49m), .address_a(rom11_a), .q_a(rom11_d),
+	.clock_b(clk_49m), .address_b(ioctl_addr[7:0]), .data_b(ioctl_data), .wren_b(ioctl_wr_cpu & prom_b_cs_i));
+dpram_dc #(.widthad_a(5)) rom_12 (.clock_a(clk_49m), .address_a(rom12_a), .q_a(rom12_d),
+	.clock_b(clk_49m), .address_b(ioctl_addr[4:0]), .data_b(ioctl_data), .wren_b(ioctl_wr_cpu & prom_lut_cs_i));
 
 /////////////////////////////  Shared RAM pool  /////////////////////////////
 //   pr 0   2K   kyugo: CPU-shared RAM, main F000 (+ E000 SRD Mission) / sub per variant; port A q = hiscore read
@@ -216,7 +212,7 @@ end endgenerate
 /////////////////////////////  Boards  /////////////////////////////
 
 chip_pool_pkg::z80r_i_t kyugo_z80_0_i, kyugo_z80_1_i;
-chip_pool_pkg::ay_i_t   kyugo_ay_0_i, kyugo_ay_1_i;
+chip_pool_pkg::ay8910_i_t kyugo_ay_0_i, kyugo_ay_1_i;
 ram_pool_pkg::pram_i_t [RAM_BLOCKS-1:0] kyugo_pr_i;
 
 assign z80_0_i = kyugo_z80_0_i;
