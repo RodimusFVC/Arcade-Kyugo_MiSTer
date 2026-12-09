@@ -82,7 +82,7 @@ assign BUTTONS   = 0;
 
 /////////////////////////////  Game config (MRA index 1)  /////////////////////////////
 
-// core_config: [2:0] board variant, [3] ROT180 set (turned through screen_rotate), [4] landscape set
+// core_config: [2:0] board variant, [3] ROT180 set (the board mirrors its scanout), [4] landscape set
 reg [7:0] core_config = 8'd0;
 always_ff @(posedge CLK_49M) begin
     if (ioctl_wr && ioctl_index == 8'd1)
@@ -109,21 +109,22 @@ assign VIDEO_ARY = landscape ? ((!ar) ? 12'd3 : 12'd0)       : ((!ar) ? 12'd4 : 
 `include "build_id.v"
 localparam CONF_STR = {
 	"KYUGO;;",
-	"ODE,Aspect Ratio,Original,Full screen,[ARC1],[ARC2];",
-	"OC,Orientation,Vert,Horz;",
-	"OB,Flip Vertical,Off,On;",
-	"OFH,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
+	"P1,Video Options;",
+	"P1ODE,Aspect Ratio,Original,Full screen,[ARC1],[ARC2];",
+	"P1OC,Orientation,Vert,Horz;",
+	"P1OM,Flip Screen,Off,On;",
+	"P1OFH,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
 	"-;",
 	"H1OR,Autosave Hiscores,Off,On;",
-	"P1,Pause Options;",
-	"P1OP,Pause when OSD is open,On,Off;",
-	"P1OQ,Dim video after 10s,On,Off;",
+	"P2,Pause Options;",
+	"P2OP,Pause when OSD is open,On,Off;",
+	"P2OQ,Dim video after 10s,On,Off;",
 	"-;",
 	"DIP;",
 	"-;",
-	"P2,Screen Centering;",
-	"P2O36,H Center,0,-1,-2,-3,-4,-5,-6,-7,+7,+6,+5,+4,+3,+2,+1;",
-	"P2O7A,V Center,0,-1,-2,-3,-4,-5,-6,-7,-8,-9,-10,-11,-12;",
+	"P3,Screen Centering;",
+	"P3O36,H Center,0,-1,-2,-3,-4,-5,-6,-7,+7,+6,+5,+4,+3,+2,+1;",
+	"P3O7A,V Center,0,-1,-2,-3,-4,-5,-6,-7,-8,-9,-10,-11,-12;",
 	"-;",
 	"R0,Reset;",
 	"J1,Fire,Fire2,Start P1,Start P2,Coin,Pause;",
@@ -200,20 +201,21 @@ wire [12:0] kb;
 ctl_keyboard keyboard(.clk(CLK_49M), .ps2_key(ps2_key), .pause(pause_cpu), .kb(kb), .kbx());
 /* verilator lint_on PINCONNECTEMPTY */
 
-// pad directions are taken in the rotated order (up = bit 1, down = bit 0, left = bit 3, right = bit 2)
-wire m_up1    = kb[0] | joystick_0[1];
-wire m_down1  = kb[1] | joystick_0[0];
-wire m_left1  = kb[2] | joystick_0[3];
-wire m_right1 = kb[3] | joystick_0[2];
+// board port bits (P1 / P2 input ports): 0 left, 1 right, 2 up, 3 down, 4 button 1, 5 button 2.
+// pad bits: 0 R, 1 L, 2 D, 3 U, 4 / 5 buttons; keyboard arrows kb[0] U, [1] D, [2] L, [3] R
+wire m_left1  = kb[2] | joystick_0[1];
+wire m_right1 = kb[3] | joystick_0[0];
+wire m_up1    = kb[0] | joystick_0[3];
+wire m_down1  = kb[1] | joystick_0[2];
 wire m_fire1  = kb[4] | joystick_0[4];
 wire m_fire1b = kb[5] | joystick_0[5];
 
-wire m_up2    = kb[0] | joystick_1[1];
-wire m_down2  = kb[1] | joystick_1[0];
-wire m_left2  = kb[2] | joystick_1[3];
-wire m_right2 = kb[3] | joystick_1[2];
+wire m_left2  = kb[2] | joystick_1[1];
+wire m_right2 = kb[3] | joystick_1[0];
+wire m_up2    = kb[0] | joystick_1[3];
+wire m_down2  = kb[1] | joystick_1[2];
 wire m_fire2  = kb[4] | joystick_1[4];
-wire m_fire2b = kb[5] | joystick_0[5];
+wire m_fire2b = kb[5] | joystick_1[5];
 
 wire m_start1 = kb[6] | joystick_0[6];
 wire m_start2 = kb[7] | joystick_0[7];
@@ -221,8 +223,8 @@ wire m_coin1  = kb[8] | joystick_0[8];
 wire m_coin2  = kb[9];
 wire m_pause  = kb[12] | joystick_0[9];
 
-wire [7:0] p1_controls  = {2'b00, m_fire1b, m_fire1, m_right1, m_left1, m_down1, m_up1};
-wire [7:0] p2_controls  = {2'b00, m_fire2b, m_fire2, m_right2, m_left2, m_down2, m_up2};
+wire [7:0] p1_controls  = {2'b00, m_fire1b, m_fire1, m_down1, m_up1, m_right1, m_left1};
+wire [7:0] p2_controls  = {2'b00, m_fire2b, m_fire2, m_down2, m_up2, m_right2, m_left2};
 wire [7:0] sys_controls = {2'b00, kb[10], m_start2, m_start1, 1'b0, m_coin2, m_coin1};
 
 reg [7:0] dip_sw[8] = '{8'hFF,8'hFF,8'hFF,8'hFF,8'hFF,8'hFF,8'hFF,8'hFF};
@@ -243,6 +245,7 @@ kyugo_dispatcher board
 	.clk_49m(CLK_49M),
 	.pause(pause_cpu),
 	.rot_flip(rot_flip),
+	.crt_flip(status[22]),                     // Flip Screen: the board mirrors its own scanout (XOR ROT180, the game's flip)
 
 	.p1_controls(p1_controls),
 	.p2_controls(p2_controls),
@@ -271,12 +274,12 @@ kyugo_dispatcher board
 	.hs_address(hs_address),
 	.hs_data_out(hs_data_out),
 	.hs_data_in(hs_data_in),
-	.hs_write(1'b0)
+	.hs_write(hs_write_enable)
 );
 
 hiscore #(
 	.HS_ADDRESSWIDTH(16),
-	.CFG_ADDRESSWIDTH(3),
+	.CFG_ADDRESSWIDTH(4),                     // up to 16 entries (Gyrodine has 9)
 	.CFG_LENGTHWIDTH(2)
 ) hi (
 	.*,
@@ -312,14 +315,14 @@ pause #(8,8,8,49) pause
 	.*,
 	.clk_sys(CLK_49M),
 	.user_button(m_pause),
-	.pause_request(1'b0),
+	.pause_request(hs_pause),
 	.options(~status[26:25])
 );
 
-// ROT180 sets turn the other way; Flip Vertical (status[11]) flips the frame buffer only (HDMI)
-wire rotate_ccw = rot_flip ? 0 : 1;
+// vertical game: the frame buffer turns it unless Orientation = Horz; ROT180 sets and Flip Screen are the board's mirror
+wire rotate_ccw = 1'b1;
 wire no_rotate  = status[12] | direct_video | core_config[4];
-wire flip       = ~no_rotate ^ status[11];
+wire flip       = ~no_rotate;
 screen_rotate screen_rotate(.*);
 
 arcade_video #(288, 24) arcade_video

@@ -27,6 +27,7 @@ module kyugo_dispatcher
 	input         [15:0] dip_sw,
 
     input                rot_flip,
+    input                crt_flip,
 
 	output               video_hsync, video_vsync, video_csync,
 	output               video_hblank, video_vblank,
@@ -194,13 +195,14 @@ dpram_dc #(.widthad_a(5)) rom_12 (.clock_a(clk_49m), .address_a(rom12_a), .q_a(r
 //   pr 5   2K   kyugo: sprite RAM 0 A000
 //   pr 6   2K   kyugo: sprite RAM 1 9800
 //   pr 7   2K   kyugo: SRD Mission / Airwolf sub-only RAM 8800
-localparam int RAM_BLOCKS = 8;
+//   pr 8 / 9   512   kyugo: sprite line buffers A / B (port A shown, port B drawn)
+localparam int RAM_BLOCKS = 10;
 function automatic int ram_aw(input int blk);
-	ram_aw = 11;
+	ram_aw = (blk >= 8) ? 9 : 11;
 endfunction
 
-ram_pool_pkg::pram_i_t [RAM_BLOCKS-1:0] pool_i;
-ram_pool_pkg::pram_o_t [RAM_BLOCKS-1:0] pool_o;
+ram_pool_pkg::pram_i_t [9:0] pool_i;                 // RAM_BLOCKS = 10
+ram_pool_pkg::pram_o_t [9:0] pool_o;
 
 genvar n;
 generate for (n = 0; n < RAM_BLOCKS; n = n + 1) begin : rpool
@@ -213,13 +215,15 @@ end endgenerate
 
 chip_pool_pkg::z80r_i_t kyugo_z80_0_i, kyugo_z80_1_i;
 chip_pool_pkg::ay8910_i_t kyugo_ay_0_i, kyugo_ay_1_i;
-ram_pool_pkg::pram_i_t [RAM_BLOCKS-1:0] kyugo_pr_i;
+ram_pool_pkg::pram_i_t [7:0] kyugo_pr_i;
+ram_pool_pkg::pram_i_t [1:0] kyugo_lb_i;
 
 assign z80_0_i = kyugo_z80_0_i;
 assign z80_1_i = kyugo_z80_1_i;
 assign ay_0_i  = kyugo_ay_0_i;
 assign ay_1_i  = kyugo_ay_1_i;
-assign pool_i  = kyugo_pr_i;
+assign pool_i[7:0] = kyugo_pr_i;
+assign pool_i[9:8] = kyugo_lb_i;
 
 kyugo_board board
 (
@@ -243,6 +247,7 @@ kyugo_board board
 	.dip_sw(dip_sw),
 
     .rot_flip(rot_flip),
+    .crt_flip(crt_flip),
 
 	.sound(sound),
 
@@ -266,7 +271,8 @@ kyugo_board board
 	.rom6_a(rom6_a), .rom6_d(rom6_d), .rom7_a(rom7_a), .rom7_d(rom7_d), .rom8_a(rom8_a), .rom8_d(rom8_d),
 	.rom9_a(rom9_a), .rom9_d(rom9_d), .rom10_a(rom10_a), .rom10_d(rom10_d), .rom11_a(rom11_a), .rom11_d(rom11_d),
 	.rom12_a(rom12_a), .rom12_d(rom12_d),
-	.pr_i(kyugo_pr_i), .pr_o(pool_o)
+	.pr_i(kyugo_pr_i), .pr_o(pool_o[7:0]),
+	.lb_i(kyugo_lb_i), .lb_o(pool_o[9:8])
 );
 
 endmodule

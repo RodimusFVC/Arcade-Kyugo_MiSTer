@@ -14,6 +14,7 @@ module kyugo_board
 	input   [7:0] sys_controls,
 	input  [15:0] dip_sw,
     input         rot_flip,
+    input         crt_flip,       // OSD Flip Screen: mirrors the scanout 180 degrees (XOR the game's flip)
 	output signed [15:0] sound,
 	input   [3:0] h_center, v_center,
 	input   [2:0] variant_sel,
@@ -48,7 +49,9 @@ module kyugo_board
 	output  [4:0] rom12_a, input [7:0] rom12_d,
 
 	output ram_pool_pkg::pram_i_t [7:0] pr_i,
-	input  ram_pool_pkg::pram_o_t [7:0] pr_o
+	input  ram_pool_pkg::pram_o_t [7:0] pr_o,
+	output ram_pool_pkg::pram_i_t [1:0] lb_i,   // sprite line buffers A / B (pool blocks 8 / 9)
+	input  ram_pool_pkg::pram_o_t [1:0] lb_o
 );
 
 wire [1:0] pix_cen_o;
@@ -67,8 +70,8 @@ wire cen_ay = cen_cpu & ~ay_toggle & ~pause;
 reg [8:0] base_h_cnt = 9'd0;
 reg [8:0] v_cnt      = 9'd0;
 
-// Forced 0: 180-degree sets rotate through screen_rotate (rot_flip); Gyrodine.mra rot_flip = 0 depends on it.
-wire flip_screen = 1'b0;
+// screen flip = the game's flip (mainlatch Q1, as the board's flip-screen output) XOR the OSD Flip Screen
+wire flip_screen;
 wire       nmi_mask;
 wire [8:0] h_cnt_rot;
 wire [8:0] v_cnt_rot;
@@ -149,6 +152,7 @@ wire cs_e000_blk  = cpu1_mem_valid & (cpu1_A[15:11] == 5'b11100);
 wire cs_watchdog  = cs_e000_blk & (variant_sel == VAR_GYRO);
 wire cs_shared_e  = cs_e000_blk & (variant_sel == VAR_SRDMISSN);
 wire cs_shared    = cpu1_mem_valid & (cpu1_A[15:11] == 5'b11110);
+wire cs_shared_main = cs_shared | cs_shared_e;
 wire cs_mainlatch = ~cpu1_IORQ_n & ~cpu1_WR_n;
 
 reg [7:0] mainlatch = 8'd0;
@@ -292,9 +296,25 @@ assign pr_i[2].a_addr = {5'd0, cpu1_A[10:0]}; assign pr_i[2].a_d = cpu1_Dout; as
 assign pr_i[2].b_addr = {5'd0, bgattr_raddr}; assign pr_i[2].b_d = 8'd0; assign pr_i[2].b_we = 1'b0;
 assign bgattr_D = pr_o[2].a_q; assign bgattr_rD = pr_o[2].b_q;
 
+// Hiscore: hiscore.v only touches RAM while it holds the CPUs paused; then the main CPU's RAM ports take its address /
+// data / write. Shared RAM F000 (+ E000 SRD Mission) = block 0; FG video RAM 9000 = block 3 and its sprite-engine copy 4.
+wire        hs_act    = pause;
+wire        hs_shared = (hs_address[15:11] == 5'b11110) | ((hs_address[15:11] == 5'b11100) & (variant_sel == VAR_SRDMISSN));
+wire        hs_fg     = (hs_address[15:11] == 5'b10010);
+reg         hs_fg_r;
+always_ff @(posedge clk_49m) hs_fg_r <= hs_fg;                   // RAM q is one clock behind its address
+wire [10:0] m_a   = hs_act ? hs_address[10:0] : cpu1_A[10:0];
+wire  [7:0] m_d   = hs_act ? hs_data_in       : cpu1_Dout;
+wire        we_fg = hs_act ? (hs_write & hs_fg)     : (cs_fgvram & ~cpu1_WR_n);
+wire        we_sh = hs_act ? (hs_write & hs_shared) : (cs_shared_main & ~cpu1_WR_n);
+// the CPUs restart 2 clocks after the pause, so their first read sees their own address again
+reg  [1:0]  pause_d;
+always_ff @(posedge clk_49m) pause_d <= {pause_d[0], pause};
+wire        cpu_hold = pause | pause_d[0] | pause_d[1];
+
 wire [7:0] fgvram_D, fgvram_rD;
 reg [10:0] fgvram_raddr;
-assign pr_i[3].a_addr = {5'd0, cpu1_A[10:0]}; assign pr_i[3].a_d = cpu1_Dout; assign pr_i[3].a_we = cs_fgvram & ~cpu1_WR_n;
+assign pr_i[3].a_addr = {5'd0, m_a}; assign pr_i[3].a_d = m_d; assign pr_i[3].a_we = we_fg;
 assign pr_i[3].b_addr = {5'd0, fgvram_raddr}; assign pr_i[3].b_d = 8'd0; assign pr_i[3].b_we = 1'b0;
 assign fgvram_D = pr_o[3].a_q; assign fgvram_rD = pr_o[3].b_q;
 
@@ -311,12 +331,11 @@ assign pr_i[5].b_addr = {5'd0, spram0_raddr}; assign pr_i[5].b_d = 8'd0; assign 
 assign spram0_D = pr_o[5].a_q; assign spram0_rD = pr_o[5].b_q;
 
 wire [7:0] shared_ram_D_cpu1, shared_ram_D_cpu2;
-wire       cs_shared_main = cs_shared | cs_shared_e;
-assign pr_i[0].a_addr = {5'd0, cpu1_A[10:0]}; assign pr_i[0].a_d = cpu1_Dout; assign pr_i[0].a_we = cs_shared_main & ~cpu1_WR_n;
+assign pr_i[0].a_addr = {5'd0, m_a}; assign pr_i[0].a_d = m_d; assign pr_i[0].a_we = we_sh;
 assign pr_i[0].b_addr = {5'd0, cpu2_A[10:0]}; assign pr_i[0].b_d = cpu2_Dout; assign pr_i[0].b_we = cs2_shared & ~cpu2_WR_n;
 assign shared_ram_D_cpu1 = pr_o[0].a_q; assign shared_ram_D_cpu2 = pr_o[0].b_q;
 
-assign hs_data_out = shared_ram_D_cpu1;
+assign hs_data_out = hs_fg_r ? pr_o[3].a_q : pr_o[0].a_q;
 
 wire [7:0] subram_D;
 assign pr_i[7].a_addr = {5'd0, cpu2_A[10:0]}; assign pr_i[7].a_d = cpu2_Dout; assign pr_i[7].a_we = cs2_subram & ~cpu2_WR_n;
@@ -375,7 +394,8 @@ assign ay2_dout = ay_1_o.dout;
 wire signed [18:0] ay_snd = $signed(ay_0_o.mix) + $signed(ay_1_o.mix);
 reg  signed [33:0] ay_dc  = -34'sd805306368;                       // -24576 << 15
 wire signed [18:0] ay_x   = ay_snd - ay_dc[33:15];
-always @(posedge clk_49m) if (!reset) ay_dc <= -34'sd805306368; else if (ay_0_o.sample) ay_dc <= ay_dc + 34'(ay_x);
+// explicit sign extension of ay_x (a size cast of a signed operand is left to the tool's reading)
+always @(posedge clk_49m) if (!reset) ay_dc <= -34'sd805306368; else if (ay_0_o.sample) ay_dc <= ay_dc + {{15{ay_x[18]}}, ay_x};
 wire signed [28:0] ay_g   = ay_x * 10'sd307;                       // x 0.30
 assign sound = 16'(ay_g >>> 10);
 
@@ -418,6 +438,9 @@ wire [8:0] bg_sy = flip_screen ? (9'd255 - v_cnt)      : v_cnt;
 wire [8:0] scroll_x_full = {scroll_x_hi, scroll_x_lo};
 
 wire flip_req = mainlatch[1];
+// flip_screen = a 180-degree mirror of the whole scanout (every layer reads mirrored screen coordinates): the OSD Flip
+// Screen XOR the set's ROT180 bit. The game's own flip (flip_req) keeps its existing scroll / sprite handling.
+assign flip_screen = crt_flip ^ rot_flip;
 wire [9:0] bg_world_x_pre = flip_req ? ({1'b0, bg_sx} - {1'b0, scroll_x_full} + 10'd192)
                                      : ({1'b0, bg_sx} + {1'b0, scroll_x_full} + 10'd32);
 wire [8:0] bg_world_x = bg_world_x_pre[8:0];
@@ -427,6 +450,7 @@ wire [5:0] bg_col = bg_world_x[8:3];
 wire [4:0] bg_row = bg_world_y[7:3];
 wire [2:0] bg_fx  = bg_world_x[2:0];
 wire [2:0] bg_fy  = bg_world_y[2:0];
+wire [2:0] bg_phase = bg_fx ^ {3{flip_screen}};   // fetch schedule phase (mirrored, fx counts 7 -> 0)
 
 wire bg_row_lookahead = (base_h_cnt >= 9'd384);
 
@@ -444,7 +468,9 @@ wire [8:0] bg_world_x_zero      = bg_world_x_zero_pre[8:0];
 wire [5:0] bg_col_zero          = bg_world_x_zero[8:3];
 
 wire [4:0] bg_fetch_row = bg_row_lookahead ? bg_row_next : bg_row;
-wire [5:0] bg_fetch_col = bg_row_lookahead ? bg_col_zero : (bg_col + 6'd1);
+// mirrored, the screen walks the tiles right to left: the next tile is col - 1
+wire [5:0] bg_col_zero2 = flip_screen ? (bg_col_zero - 6'd1) : (bg_col_zero + 6'd1);
+wire [5:0] bg_fetch_col = bg_row_lookahead ? bg_col_zero : (flip_screen ? (bg_col - 6'd1) : (bg_col + 6'd1));
 
 // Fine Y must follow the lookahead row override, or the lookahead tile gets the wrong scanline.
 wire [2:0] bg_fetch_fy = bg_row_lookahead ? bg_world_y_next[2:0] : bg_fy;
@@ -491,8 +517,8 @@ always_ff @(posedge clk_49m) begin
                     bg_p2_lat        <= bg_p2_nxt;
                 end
                 9'd388: begin
-                    bgvram_raddr <= {bg_fetch_row, (bg_col_zero + 6'd1)};
-                    bgattr_raddr <= {bg_fetch_row, (bg_col_zero + 6'd1)};
+                    bgvram_raddr <= {bg_fetch_row, bg_col_zero2};
+                    bgattr_raddr <= {bg_fetch_row, bg_col_zero2};
                 end
                 9'd389: begin
                     bg_code_nxt      <= {bgattr_rD[1:0], bgvram_rD};
@@ -512,7 +538,7 @@ always_ff @(posedge clk_49m) begin
                 default: ;
             endcase
         end else begin
-            case (bg_fx)
+            case (bg_phase)
                 3'd0: begin
                     bgvram_raddr <= {bg_fetch_row, bg_fetch_col};
                     bgattr_raddr <= {bg_fetch_row, bg_fetch_col};
@@ -561,7 +587,9 @@ wire [4:0] fg_row_next = bg_sy_next[7:3];
 wire [5:0] fg_col_zero = bg_sx_zero[8:3];
 
 wire [4:0] fg_fetch_row = bg_row_lookahead ? fg_row_next : fg_row;
-wire [5:0] fg_fetch_col = bg_row_lookahead ? fg_col_zero : (fg_col + 6'd1);
+wire [5:0] fg_fetch_col = bg_row_lookahead ? fg_col_zero : (flip_screen ? (fg_col - 6'd1) : (fg_col + 6'd1));
+// fetch schedule phase = the screen's position in the tile (mirrored, fx counts 7 -> 0)
+wire [2:0] fg_phase = fg_fx ^ {3{flip_screen}};
 
 // Fine Y must follow the lookahead row override, or the lookahead tile gets the wrong scanline.
 wire [2:0] fg_fetch_fy = bg_row_lookahead ? bg_sy_next[2:0] : fg_fy;
@@ -599,7 +627,7 @@ always_ff @(posedge clk_49m) begin
                 default: ;
             endcase
         end else begin
-            case (fg_fx)
+            case (fg_phase)
                 3'd0: fgvram_raddr <= {fg_fetch_row, fg_fetch_col};
                 3'd1: begin
                     fg_code_nxt   <= fgvram_rD;
@@ -635,12 +663,12 @@ wire [7:0] fg_palette_index = {fg_color_lat[5:0], fg_pix[1:0]};
 
 wire [7:0]  fgvram_spr_rD;
 reg  [10:0] fgvram_spr_raddr;
-assign pr_i[4].a_addr = {5'd0, cpu1_A[10:0]}; assign pr_i[4].a_d = cpu1_Dout; assign pr_i[4].a_we = cs_fgvram & ~cpu1_WR_n;
+assign pr_i[4].a_addr = {5'd0, m_a}; assign pr_i[4].a_d = m_d; assign pr_i[4].a_we = we_fg;
 assign pr_i[4].b_addr = {5'd0, fgvram_spr_raddr}; assign pr_i[4].b_d = 8'd0; assign pr_i[4].b_we = 1'b0;
 assign fgvram_spr_rD = pr_o[4].b_q;
 
-reg [8:0] spr_lb_a [0:511];   // POOL-EXCEPTION: 9-bit sprite line buffer (valid + pen); pool blocks are 8 bit
-reg [8:0] spr_lb_b [0:511];   // POOL-EXCEPTION: 9-bit sprite line buffer (valid + pen); pool blocks are 8 bit
+// sprite line buffers A / B = lb_i / lb_o 0 / 1 = pool blocks 8 / 9 (512 x 8): one is drawn while the other is shown. A pixel is only
+// written with a non-zero pen (palette index [2:0]) and the clear writes 0, so opaque = |data[2:0].
 reg       write_buf;
 reg       eol_d;
 always_ff @(posedge clk_49m) begin
@@ -653,13 +681,12 @@ end
 reg       lb_we;
 reg [8:0] lb_waddr;
 reg [8:0] lb_wdata;
-reg [8:0] spr_lb_a_rdata, spr_lb_b_rdata;
-always_ff @(posedge clk_49m) begin
-    spr_lb_a_rdata <= spr_lb_a[base_h_cnt];
-    spr_lb_b_rdata <= spr_lb_b[base_h_cnt];
-    if (lb_we && !write_buf) spr_lb_a[lb_waddr] <= lb_wdata;
-    if (lb_we &&  write_buf) spr_lb_b[lb_waddr] <= lb_wdata;
-end
+assign lb_i[0].a_addr = {7'd0, base_h_cnt}; assign lb_i[0].a_d = 8'd0; assign lb_i[0].a_we = 1'b0;
+assign lb_i[0].b_addr = {7'd0, lb_waddr};   assign lb_i[0].b_d = lb_wdata[7:0]; assign lb_i[0].b_we = lb_we & ~write_buf;
+assign lb_i[1].a_addr = {7'd0, base_h_cnt}; assign lb_i[1].a_d = 8'd0; assign lb_i[1].a_we = 1'b0;
+assign lb_i[1].b_addr = {7'd0, lb_waddr};   assign lb_i[1].b_d = lb_wdata[7:0]; assign lb_i[1].b_we = lb_we &  write_buf;
+wire [8:0] spr_lb_a_rdata = {|lb_o[0].a_q[2:0], lb_o[0].a_q};
+wire [8:0] spr_lb_b_rdata = {|lb_o[1].a_q[2:0], lb_o[1].a_q};
 wire [8:0] spr_lb_rdata = write_buf ? spr_lb_a_rdata : spr_lb_b_rdata;
 
 // *W states: dpram_dc / eprom q is unregistered, data for an address set in state N is valid in state N+2.
@@ -691,7 +718,8 @@ wire        slot_div  = (slot_n >= 5'd12);
 wire [3:0]  slot_mod  = slot_div ? (slot_n[3:0] - 4'd12) : slot_n[3:0];
 wire [10:0] slot_offs = 11'h28 + {6'd0, slot_mod, 1'b0} + (slot_div ? 11'd64 : 11'd0);
 
-wire [8:0] eval_y9   = v_cnt - 9'd15;
+// line drawn now is shown on v_cnt + 1; mirrored it shows content line 254 - v_cnt (255 - v, as the tile layers)
+wire [8:0] eval_y9   = flip_screen ? (9'd238 - v_cnt) : (v_cnt - 9'd15);
 wire [7:0] eval_y    = eval_y9[7:0];
 
 wire [8:0] sy_pre  = 9'd257 - {1'b0, sy_y_raw};
@@ -703,11 +731,10 @@ wire signed [10:0] sx_calc = (sx_pre > 9'd320) ? ($signed({2'd0, sx_pre}) - 11's
 
 // 9 bits on purpose: a diff of 256..270 must wrap negative (miss); 10 bits would fake a hit on cell 16.
 wire [8:0] hit_diff_norm = {1'b0, eval_y} - sy_full;
-wire [8:0] hit_diff_flip = (sy_full + 9'd15) - {1'b0, eval_y};
-wire [8:0] hit_diff = flip_screen ? hit_diff_flip : hit_diff_norm;
+wire [8:0] hit_diff = hit_diff_norm;
 wire       hit      = (hit_diff[8] == 1'b0);
 wire [3:0] hit_row  = hit_diff[7:4];
-wire [3:0] hit_yint = flip_screen ? (4'd15 - hit_diff[3:0]) : hit_diff[3:0];
+wire [3:0] hit_yint = hit_diff[3:0];
 
 wire [9:0] code_now  = {spram1_rD[0], spram1_rD[1], fgvram_spr_rD};
 wire       flipx_now = spram1_rD[3] ^ flip_req;
@@ -778,8 +805,7 @@ always_ff @(posedge clk_49m) begin
                 SS_FS2: begin
                     color_lat <= spram0_rD[4:0];
                     // flip_req offset -16 is measured against a reference frame; the algebra gives -17, keep -16.
-                    sy_full   <= flip_screen ? (9'd240 - sy_calc)
-                                             : (flip_req ? (sy_calc - 9'd16) : sy_calc);
+                    sy_full   <= flip_req ? (sy_calc - 9'd16) : sy_calc;
                     sx_full   <= sx_calc;
                     spr_st    <= SS_FR0;
                 end
@@ -820,7 +846,7 @@ always_ff @(posedge clk_49m) begin
                 SS_WPX: begin
                     if (screen_x_in_range && (spr_pix != 3'b000)) begin
                         lb_we    <= 1'b1;
-                        lb_waddr <= screen_x_signed[8:0];
+                        lb_waddr <= flip_screen ? (9'd287 - screen_x_signed[8:0]) : screen_x_signed[8:0];
                         lb_wdata <= {1'b1, spr_pal_idx};
                     end
                     if (px_idx == 4'd15) begin
@@ -857,10 +883,10 @@ assign red   = !visible ? 5'd0 : {prom_r_D[3:0], prom_r_D[3]};
 assign green = !visible ? 5'd0 : {prom_g_D[3:0], prom_g_D[3]};
 assign blue  = !visible ? 5'd0 : {prom_b_D[3:0], prom_b_D[3]};
 
-assign z80_0_i.reset_n = reset_cpu; assign z80_0_i.ce = cen_cpu & ~pause; assign z80_0_i.int_n = 1'b1; assign z80_0_i.nmi_n = ~cpu1_nmi;
+assign z80_0_i.reset_n = reset_cpu; assign z80_0_i.ce = cen_cpu & ~cpu_hold; assign z80_0_i.int_n = 1'b1; assign z80_0_i.nmi_n = ~cpu1_nmi;
 assign z80_0_i.di = cpu1_Din;
 // Both Z80s must keep identical reset / CE timing: the boot handshake depends on their relative speed.
-assign z80_1_i.reset_n = reset_cpu & ~cpu2_rst; assign z80_1_i.ce = cen_cpu & ~pause; assign z80_1_i.int_n = ~cpu2_irq; assign z80_1_i.nmi_n = 1'b1;
+assign z80_1_i.reset_n = reset_cpu & ~cpu2_rst; assign z80_1_i.ce = cen_cpu & ~cpu_hold; assign z80_1_i.int_n = ~cpu2_irq; assign z80_1_i.nmi_n = 1'b1;
 assign z80_1_i.di = cpu2_Din;
 
 endmodule

@@ -65,6 +65,15 @@
 		<part crc="83a39201" name="bpr.2c"/>
 	</rom>
 
+	<!-- Index 3: Hiscore -->
+	<rom index="3" md5="none">
+		<part>
+			07 44 1E 00 00 FF 00 02 00 02 00 01 11 11 00 00
+			00 00 F6 90 00 5E 00 40
+		</part>
+	</rom>
+
 	<!-- Index 4: NVRAM -->
-	<nvram index="4" size="2048"></nvram>
+	<rom index="4"></rom>
+	<nvram index="4" size="94"></nvram>
 </misterromdescription>

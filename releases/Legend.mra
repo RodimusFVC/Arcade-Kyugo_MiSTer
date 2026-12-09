@@ -63,6 +63,4 @@
 		<part crc="83a39201" name="m1.2c"/>
 	</rom>
 
-	<!-- Index 4: NVRAM -->
-	<nvram index="4" size="2048"></nvram>
 </misterromdescription>

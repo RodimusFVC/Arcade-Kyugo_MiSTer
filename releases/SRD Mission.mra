@@ -61,6 +61,15 @@
 		<part crc="83a39201" name="m1.2c"/>
 	</rom>
 
+	<!-- Index 3: Hiscore -->
+	<rom index="3" md5="none">
+		<part>
+			07 44 1E 00 00 FF 00 02 00 02 00 01 11 11 00 00
+			00 00 E6 EF 00 5F 00 FF
+		</part>
+	</rom>
+
 	<!-- Index 4: NVRAM -->
-	<nvram index="4" size="2048"></nvram>
+	<rom index="4"></rom>
+	<nvram index="4" size="95"></nvram>
 </misterromdescription>
