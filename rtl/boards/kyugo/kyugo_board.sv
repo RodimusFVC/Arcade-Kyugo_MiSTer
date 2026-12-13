@@ -55,7 +55,7 @@ module kyugo_board
 );
 
 wire [1:0] pix_cen_o;
-jtframe_frac_cen #(2) pix_cen (.clk(clk_49m), .n(10'd4), .m(10'd32), .cen(pix_cen_o), .cenb());
+frac_cen #(2) pix_cen (.clk(clk_49m), .n(10'd4), .m(10'd32), .cen(pix_cen_o));
 wire cen_pix = pix_cen_o[0];
 assign ce_pix = cen_pix;
 
